@@ -55,7 +55,7 @@ uri = "https://vps-c1a07d74.vps.ovh.net/api/webhooks/orders-updated"
 # `scopes = ""` (valeur generee par defaut) delivre un jeton SANS permission :
 # l'echange client_credentials renvoie bien 200, mais le premier appel reel
 # echoue en 403. Mesure du 10/08/2026.
-scopes = "read_products,write_products,read_draft_orders,write_draft_orders,read_orders,read_customers,write_customers,read_publications,write_publications,read_inventory,write_inventory,read_discounts,write_discounts"
+scopes = "read_products,write_products,read_draft_orders,write_draft_orders,read_orders,read_customers,write_customers,read_publications,write_publications,read_inventory,write_inventory,read_discounts,write_discounts,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_third_party_fulfillment_orders,write_third_party_fulfillment_orders"
 optional_scopes = [ ]
 use_legacy_install_flow = false
 
