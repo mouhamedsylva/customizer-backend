@@ -6,6 +6,7 @@ import { Order } from '../database/entities/order.entity';
 import { Quote } from '../database/entities/quote.entity';
 import { Design } from '../database/entities/design.entity';
 import { articlesPourChiffrage, regrouperLignes } from '../quotes/articles-devis';
+import { AnalysePieces, aCommander, analyserPieces, numerosPieces, resumePieces, texteManches, titrePiece } from './pieces-commande';
 import {
   cleCatalogue,
   cleDevisSimple,
@@ -906,6 +907,21 @@ body{
 .kv .empty{color:var(--faint)}
 
 .item{display:grid;grid-template-columns:auto 1fr;gap:16px;padding:14px 0;border-top:1px solid var(--line-soft)}
+/* Pièces d'une commande textile (pieces-commande.ts) : numéro de pièce et
+   manches rattachées au vêtement, au lieu d'une ligne « manche » à part. */
+.piece-num{font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+.badge-manche{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--accent-soft);
+  color:var(--accent);font-size:12px;font-weight:800;vertical-align:2px;white-space:nowrap}
+/* Liste d'achat « À commander » : produit × couleur × taille. */
+.acmd-wrap{overflow-x:auto;margin:0 0 18px}
+.acmd{width:100%;border-collapse:collapse;font-size:13px;background:var(--surface)}
+.acmd th,.acmd td{border:1px solid var(--line);padding:7px 10px;text-align:center;white-space:nowrap}
+.acmd thead th{background:var(--raise);font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.acmd tbody th{text-align:left;font-weight:700}
+.acmd td.vide{color:var(--faint)}
+.acmd .tot{font-weight:800;background:var(--raise)}
+.acmd tfoot th,.acmd tfoot td{background:var(--raise);font-weight:800}
+.acmd-note{font-size:12px;color:var(--muted);margin:-10px 0 18px}
 .item:first-of-type{border-top:none}
 .thumbs{display:flex;gap:8px;flex-wrap:wrap}
 /* ── Assets d'un devis : vignette + légende ───────────────────────────────
@@ -3032,7 +3048,56 @@ function bandeauSansDesign(o: Order): string {
   </div>`;
 }
 
-function itemRow(li: any): string {
+/**
+ * Liste d'achat « À commander » d'une commande textile : une ligne par
+ * produit × couleur, les quantités par taille, et les manches à personnaliser.
+ * `fiche` : variante de la fiche de production imprimée.
+ */
+function blocACommander(a: AnalysePieces, fiche = false): string {
+  if (!a.nbPieces) return '';
+  const r = aCommander(a.pieces);
+  const cls = fiche ? 'ps-grid' : 'acmd';
+  const cellule = (n: number | undefined) =>
+    n ? `<td class="num">${n}</td>` : `<td class="num ${fiche ? 'zero' : 'vide'}">—</td>`;
+  const corps = r.lignes
+    .map(
+      (l) => `<tr><th>${esc(l.produit)} · ${esc(l.couleur)}</th>${r.tailles.map((t) => cellule(l.parTaille[t])).join('')}<td class="num tot">${l.total}</td><td class="num">${l.manches || '—'}</td></tr>`,
+    )
+    .join('');
+  const totTailles = r.tailles
+    .map((t) => `<td class="num">${r.lignes.reduce((s, l) => s + (l.parTaille[t] || 0), 0) || '—'}</td>`)
+    .join('');
+  const table = `<table class="${cls}">
+      <thead><tr><th>Produit · couleur</th>${r.tailles.map((t) => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th><th class="num">Manches</th></tr></thead>
+      <tbody>${corps}</tbody>
+      <tfoot><tr><th>Total</th>${totTailles}<td class="num">${r.total}</td><td class="num">${r.manches || '—'}</td></tr></tfoot>
+    </table>`;
+  const note = a.nbAutres
+    ? `+ ${a.nbAutres} autre${a.nbAutres > 1 ? 's' : ''} article${a.nbAutres > 1 ? 's' : ''} (patchs, coins…) : voir la liste ci-dessous.`
+    : '';
+  if (fiche) {
+    return `<div class="ps-block"><div class="ps-lbl">À commander — ${r.total} pièce${r.total > 1 ? 's' : ''}${r.manches ? `, ${r.manches} manche${r.manches > 1 ? 's' : ''} à personnaliser` : ''}</div>${table}${note ? `<p class="ps-muted" style="margin-top:6px">${note}</p>` : ''}</div>`;
+  }
+  return `<div class="section-lbl lbl">À commander — ${r.total} pièce${r.total > 1 ? 's' : ''}${r.manches ? `, ${r.manches} manche${r.manches > 1 ? 's' : ''} à personnaliser` : ''}</div>
+    <div class="acmd-wrap">${table}</div>${note ? `<p class="acmd-note">${note}</p>` : ''}`;
+}
+
+/** Lignes d'une commande : manches rattachées masquées, pièces numérotées. */
+function lignesAvecPieces(items: any[], rendu: (li: any, piece?: { num?: string; manches?: string; titre?: string }, i?: number) => string): string {
+  const a = analyserPieces(items);
+  if (!a.nbPieces) return items.map((li, i) => rendu(li, undefined, i)).join('');
+  const nums = numerosPieces(a);
+  const parIndex = new Map(a.pieces.map((p) => [p.index, p]));
+  return items
+    .map((li, i) => {
+      if (a.manchesRattachees.has(i)) return '';
+      const p = parIndex.get(i);
+      return rendu(li, p ? { num: nums.get(i), manches: texteManches(p), titre: titrePiece(p) } : undefined, i);
+    })
+    .join('');
+}
+
+function itemRow(li: any, piece?: { num?: string; manches?: string; titre?: string }): string {
   const props: Array<{ name: string; value: string }> = Array.isArray(li.properties) ? li.properties : [];
   /* + fichiers rattachés après coup (scripts/retrouver-logos-commande). */
   const imgs = props
@@ -3099,7 +3164,8 @@ function itemRow(li: any): string {
   return `<div class="item">
     ${thumbs}
     <div class="item-body">
-      <div class="title">${esc(li.title)}${li.variantTitle ? ` · ${esc(li.variantTitle)}` : ''} <span class="qty mono">× ${esc(li.quantity)}</span></div>
+      ${piece?.num ? `<div class="piece-num">${esc(piece.num)}</div>` : ''}
+      <div class="title">${piece?.titre ? esc(piece.titre) : `${esc(li.title)}${li.variantTitle ? ` · ${esc(li.variantTitle)}` : ''}`} <span class="qty mono">× ${esc(li.quantity)}</span>${piece?.manches ? `<span class="badge-manche">${esc(piece.manches)}</span>` : ''}</div>
       ${avertPlanche}
       ${specs}
       ${dls ? `<div>${dls}</div>` : ''}
@@ -3661,7 +3727,14 @@ function blocFichiersJointsFiche(o: Order): string {
 function orderCard(o: Order, srcQuote?: Quote): string {
   const items = Array.isArray(o.lineItems) ? o.lineItems : [];
   const nbItems = items.reduce((s: number, li: any) => s + (li.quantity || 0), 0);
-  const productNames = items.map((li: any) => li.title).filter(Boolean);
+  /* Pièces textiles, manches rattachées (pieces-commande.ts) : « 39 pièces
+     (dont 24 avec manche) » et non « 78 art. ». */
+  const analyse = analyserPieces(items);
+  /* Résumé : les vêtements (« T-shirt coton, Sweatshirt »), sans les lignes
+     de supplément manche ni la variante de palier. */
+  const productNames = analyse.nbPieces
+    ? [...new Set(analyse.pieces.map((p) => p.produit))]
+    : items.map((li: any) => li.title).filter(Boolean);
   const summary = productNames.length
     ? productNames.slice(0, 2).join(', ') + (productNames.length > 2 ? `…` : '')
     : `${nbItems} article(s)`;
@@ -3704,7 +3777,7 @@ function orderCard(o: Order, srcQuote?: Quote): string {
           ${pastillePhotos(o)}
           ${alertesGrp.size ? `<span class="badge-alerte" title="Contrôles automatiques de la commande de groupe">⚠ ${alertesGrp.size} à vérifier</span>` : ''}
           <svg class="caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg></div>
-        <div class="sub">${esc(o.customerName || 'Client')} · ${esc(summary)} · ${nbItems} art.</div>
+        <div class="sub">${esc(o.customerName || 'Client')} · ${esc(summary)} · ${esc(resumePieces(analyse, Number(nbItems) || 0))}</div>
       </div>
       <div class="right">
         <!-- Montant en tête : c'est l'information qu'on scanne en premier
@@ -3735,6 +3808,12 @@ function orderCard(o: Order, srcQuote?: Quote): string {
         return sizeGroupSummary ? renderSizeGroupTable(items, sizeGroupSummary) : '';
       })()}
 
+      ${
+        /* Liste d'achat : hors commande groupée par tailles et commande de
+           groupe, qui ont déjà leur tableau taille × couleur. */
+        !getSizeGroupSummary(items) && !lignesGrp.length ? blocACommander(analyse) : ''
+      }
+
       <div class="section-lbl lbl">Articles à produire</div>
       ${bandeauSansDesign(o)}
       ${(() => {
@@ -3751,17 +3830,18 @@ function orderCard(o: Order, srcQuote?: Quote): string {
           const hors = itemsCorr.filter((_li: any, i: number) => !duGroupe.has(i));
           const dedans = itemsCorr.filter((_li: any, i: number) => duGroupe.has(i));
           return (
-            collapseSizeGroup(hors).map(itemRow).join('') +
+            collapseSizeGroup(hors).map((li: any) => itemRow(li)).join('') +
             `<details class="grp-detail"><summary>Voir le détail ligne par ligne (${dedans.length})</summary>${collapseSizeGroup(dedans)
-              .map(itemRow)
+              .map((li: any) => itemRow(li))
               .join('')}</details>`
           );
         }
-        const rows = collapseSizeGroup(itemsCorr);
-        return (
-          rows.map(itemRow).join('') ||
-          '<div class="kv"><span class="empty">Aucun article.</span></div>'
-        );
+        /* Commande groupée par tailles : lignes regroupées par design. Sinon,
+           chaque vêtement porte son numéro de pièce et ses manches. */
+        const rows = getSizeGroupSummary(itemsCorr)
+          ? collapseSizeGroup(itemsCorr).map((li) => itemRow(li)).join('')
+          : lignesAvecPieces(itemsCorr, (li, piece) => itemRow(li, piece));
+        return rows || '<div class="kv"><span class="empty">Aucun article.</span></div>';
       })()}
 
       ${blocDocumentsDevis(srcQuote)}
@@ -4366,10 +4446,21 @@ export function productionSheetPage(o: Order, nonce = '', srcQuote?: Quote | nul
      Le détail par taille est donné par le tableau ci-dessous — répéter le même
      sweatshirt une fois par taille allongeait la fiche sans rien apporter à
      l'atelier. */
-  const sheetItems = collapseSizeGroup(avecTypoRetrouvee(o, items));
+  const groupeTailles = !!getSizeGroupSummary(items);
+  const sheetItems = groupeTailles ? collapseSizeGroup(avecTypoRetrouvee(o, items)) : avecTypoRetrouvee(o, items);
+  /* Pièces textiles et manches rattachées (pieces-commande.ts). */
+  const analyse = analyserPieces(items);
+  const numeros = numerosPieces(analyse);
+  const pieceDe = new Map(analyse.pieces.map((p) => [p.index, p]));
 
+  let rang = 0;
   const itemsHtml = sheetItems
     .map((li: any, idx: number) => {
+      // Manche rattachée à son vêtement : annoncée sur la pièce, pas répétée.
+      if (!groupeTailles && analyse.manchesRattachees.has(idx)) return '';
+      rang++;
+      const piece = groupeTailles ? undefined : pieceDe.get(idx);
+      const mancheTxt = piece ? texteManches(piece) : '';
       const props: Array<{ name: string; value: string }> = Array.isArray(li.properties) ? li.properties : [];
       /* + fichiers rattachés après coup (scripts/retrouver-logos-commande). */
   const imgs = props
@@ -4395,10 +4486,11 @@ export function productionSheetPage(o: Order, nonce = '', srcQuote?: Quote | nul
 
       return `<section class="ps-item">
         <div class="ps-item-head">
-          <span class="ps-num">${idx + 1}</span>
-          <h2>${esc(li.title)}${li.variantTitle ? ` · ${esc(li.variantTitle)}` : ''}</h2>
+          <span class="ps-num">${rang}</span>
+          <h2>${piece ? `<small class="ps-piece">${esc(numeros.get(idx) || '')}</small>${esc(titrePiece(piece))}` : `${esc(li.title)}${li.variantTitle ? ` · ${esc(li.variantTitle)}` : ''}`}</h2>
           <span class="ps-qty">× ${esc(li.quantity)}</span>
         </div>
+        ${mancheTxt ? `<div class="ps-manche">${esc(mancheTxt)} à personnaliser</div>` : ''}
         <div class="ps-specs">
           ${texts.map((p) => `<div><b>${esc(p.name)}</b><span>${esc(p.value)}</span></div>`).join('') || '<div><span>Aucune spécification.</span></div>'}
         </div>
@@ -4449,6 +4541,9 @@ export function productionSheetPage(o: Order, nonce = '', srcQuote?: Quote | nul
     display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex-shrink:0}
   .ps-item-head h2{font-size:16px;font-weight:800;flex:1}
   .ps-qty{font-size:15px;font-weight:800;font-family:ui-monospace,monospace}
+  .ps-piece{display:block;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#8b8478}
+  .ps-manche{display:inline-block;margin:-4px 0 12px;padding:4px 11px;border-radius:999px;border:1.5px solid #c2410c;
+    color:#c2410c;font-size:12.5px;font-weight:800}
   .ps-specs{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
   .ps-specs>div{background:#f6f4f0;border-radius:7px;padding:5px 11px;font-size:12.5px}
   .ps-specs b{color:#8b8478;font-weight:700;margin-right:5px}
@@ -4508,7 +4603,7 @@ export function productionSheetPage(o: Order, nonce = '', srcQuote?: Quote | nul
       <div class="ps-meta">
         <div>Commandé le ${fdate(o.shopifyCreatedAt)}</div>
         <div class="mono">${money(o.totalPrice)}</div>
-        <div>${items.reduce((n: number, li: any) => n + (li.quantity || 0), 0)} article(s)</div>
+        <div>${esc(resumePieces(analyse, Number(items.reduce((n: number, li: any) => n + (li.quantity || 0), 0)) || 0))}</div>
       </div>
     </header>
 
@@ -4537,6 +4632,7 @@ export function productionSheetPage(o: Order, nonce = '', srcQuote?: Quote | nul
     <!-- Répartition par taille : placée AVANT les articles, c'est ce que
          l'atelier lit en premier pour préparer les pièces. -->
     ${sheetSizeTable(items)}
+    ${groupeTailles ? '' : blocACommander(analyse, true)}
 
     <div class="ps-block">
       <div class="ps-lbl">À produire</div>
