@@ -199,6 +199,48 @@ export function numerosPieces(a: AnalysePieces): Map<number, string> {
   return out;
 }
 
+/** À partir de ce nombre de pièces textiles, la carte passe en vue compacte. */
+export const SEUIL_VUE_COMPACTE = 6;
+
+export interface FichierPiece {
+  nom: string;
+  url: string;
+}
+
+/** Fichiers d'une ligne (propriétés « _… » en https), planche `_Aperçu` exclue. */
+export function fichiersDe(li: any): FichierPiece[] {
+  return (Array.isArray(li?.properties) ? li.properties : [])
+    .filter((p: Prop) => {
+      const nom = String(p?.name ?? '');
+      return nom.startsWith('_') && nom !== '_Aperçu' && /^https:\/\//i.test(String(p?.value ?? ''));
+    })
+    .map((p: Prop) => ({ nom: String(p.name).replace(/^_/, ''), url: String(p.value) }));
+}
+
+/**
+ * Design COMMUN des pièces : fichiers (même URL) présents sur TOUTES les
+ * pièces. Le reste de chaque pièce est son « visuel propre » (le logo au nom
+ * de la personne, par exemple). Un logo renvoyé à chaque ajout au panier a une
+ * URL différente à chaque fois : il reste alors dans les visuels propres.
+ */
+export function designCommunPieces(pieces: Piece[]): { communs: FichierPiece[]; propres: Map<number, FichierPiece[]> } {
+  const propres = new Map<number, FichierPiece[]>();
+  if (!pieces.length) return { communs: [], propres };
+  const urlsDe = pieces.map((p) => new Set(fichiersDe(p.li).map((f) => f.url)));
+  const communs = pieces.length > 1
+    ? fichiersDe(pieces[0].li).filter((f) => urlsDe.every((s) => s.has(f.url)))
+    : [];
+  const urlsCommunes = new Set(communs.map((f) => f.url));
+  for (const p of pieces) propres.set(p.index, fichiersDe(p.li).filter((f) => !urlsCommunes.has(f.url)));
+  return { communs, propres };
+}
+
+/** Planche `_Aperçu` d'une ligne, ou ''. */
+export function plancheDe(li: any): string {
+  const v = prop(li, '_Aperçu');
+  return /^https:\/\//i.test(v) ? v : '';
+}
+
 /**
  * Titre lisible d'une pièce : « T-shirt coton · Noir · Taille L ». Remplace le
  * titre Shopify « Textile - T-shirt Coton · Noir / Dès 10 pièces », dont la

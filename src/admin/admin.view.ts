@@ -6,7 +6,18 @@ import { Order } from '../database/entities/order.entity';
 import { Quote } from '../database/entities/quote.entity';
 import { Design } from '../database/entities/design.entity';
 import { articlesPourChiffrage, regrouperLignes } from '../quotes/articles-devis';
-import { AnalysePieces, aCommander, analyserPieces, numerosPieces, resumePieces, texteManches, titrePiece } from './pieces-commande';
+import {
+  AnalysePieces,
+  SEUIL_VUE_COMPACTE,
+  aCommander,
+  analyserPieces,
+  designCommunPieces,
+  numerosPieces,
+  plancheDe,
+  resumePieces,
+  texteManches,
+  titrePiece,
+} from './pieces-commande';
 import {
   cleCatalogue,
   cleDevisSimple,
@@ -912,6 +923,20 @@ body{
 .piece-num{font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-bottom:3px}
 .badge-manche{display:inline-block;margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--accent-soft);
   color:var(--accent);font-size:12px;font-weight:800;vertical-align:2px;white-space:nowrap}
+/* Vue compacte d'une grande commande textile : une ligne par pièce. */
+.pc-commun{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin:0 0 16px}
+.pc-svgs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.pc-table{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 14px}
+.pc-table th{text-align:left;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
+  padding:7px 8px;border-bottom:1px solid var(--line);background:var(--raise)}
+.pc-table td{padding:7px 8px;border-bottom:1px solid var(--line-soft);vertical-align:middle}
+.pc-table td.num,.pc-table th.num{text-align:center}
+.pc-table tr:hover td{background:var(--raise)}
+.pc-vis{display:flex;gap:5px;flex-wrap:wrap}
+.pc-vis img,.pc-planche{width:46px;height:46px;object-fit:contain;border:1px solid var(--line);border-radius:7px;
+  background:repeating-conic-gradient(#f1efeb 0 25%,#fff 0 50%) 0 0/10px 10px;cursor:zoom-in}
+.pc-manche{color:var(--accent);font-weight:800;white-space:nowrap}
+@media (max-width:620px){.pc-table th:nth-child(5),.pc-table td:nth-child(5){display:none}}
 /* Liste d'achat « À commander » : produit × couleur × taille. */
 .acmd-wrap{overflow-x:auto;margin:0 0 18px}
 .acmd{width:100%;border-collapse:collapse;font-size:13px;background:var(--surface)}
@@ -3082,6 +3107,68 @@ function blocACommander(a: AnalysePieces, fiche = false): string {
     <div class="acmd-wrap">${table}</div>${note ? `<p class="acmd-note">${note}</p>` : ''}`;
 }
 
+/**
+ * VUE COMPACTE d'une grande commande textile (même esprit que la vue des
+ * commandes de groupe) : le design commun une seule fois, puis une ligne par
+ * pièce avec son visuel propre et sa planche ; le détail complet est replié.
+ * Les autres articles (patchs, manches non rattachées…) restent affichés.
+ */
+function vueCompactePieces(items: any[], a: AnalysePieces): string {
+  const { communs, propres } = designCommunPieces(a.pieces);
+  const nums = numerosPieces(a);
+  const vignette = (f: { nom: string; url: string }, cls = '') =>
+    `<img class="${cls} js-zoom" src="${esc(f.url)}" data-zoom="${esc(f.url)}" alt="${esc(f.nom)}" title="${esc(f.nom)}">`;
+  const lienSvg = (f: { nom: string; url: string }) =>
+    `<a class="dl" href="${esc(f.url)}" target="_blank" rel="noopener">↓ ${esc(f.nom)}</a>`;
+
+  const communImgs = communs.filter((f) => isImg(f.url));
+  const communSvgs = communs.filter((f) => !isImg(f.url) && isUrl(f.url));
+  const blocCommun = communs.length
+    ? `<div class="section-lbl lbl">Design commun à toutes les pièces</div>
+       <div class="pc-commun">${communImgs
+         .map((f) => `<figure class="asset">${vignette(f, 'thumb')}<figcaption>${esc(f.nom)}</figcaption></figure>`)
+         .join('')}</div>
+       ${communSvgs.length ? `<div class="pc-svgs">${communSvgs.map(lienSvg).join('')}</div>` : ''}`
+    : '';
+
+  const lignes = a.pieces
+    .map((p) => {
+      const siens = propres.get(p.index) || [];
+      const imgs = siens.filter((f) => isImg(f.url));
+      const svgs = siens.filter((f) => !isImg(f.url) && isUrl(f.url));
+      const planche = plancheDe(p.li);
+      return `<tr>
+        <td class="num mono">${esc((nums.get(p.index) || '').replace(/^Pièces? /, '').replace(/\/\d+$/, ''))}</td>
+        <td><b>${esc(p.produit)}</b> · ${esc(p.couleur)}</td>
+        <td class="num"><b>${esc(p.taille)}</b></td>
+        <td class="num mono">${p.qty}</td>
+        <td>${p.manches ? `<span class="pc-manche">${esc(texteManches(p))}</span>` : '<span class="empty">—</span>'}</td>
+        <td><div class="pc-vis">${imgs.map((f) => vignette(f)).join('') || '<span class="empty">—</span>'}</div>${
+          svgs.length ? `<div class="pc-svgs">${svgs.map(lienSvg).join('')}</div>` : ''
+        }</td>
+        <td>${planche ? vignette({ nom: 'Planche', url: planche }, 'pc-planche') : '<span class="empty">—</span>'}</td>
+      </tr>`;
+    })
+    .join('');
+
+  const pieceDe = new Set(a.pieces.map((p) => p.index));
+  const autres = items
+    .map((li, i) => (pieceDe.has(i) || a.manchesRattachees.has(i) ? '' : itemRow(li)))
+    .join('');
+
+  return `${blocCommun}
+    <div class="section-lbl lbl">Pièces — une ligne par vêtement</div>
+    <div class="acmd-wrap"><table class="pc-table">
+      <thead><tr><th class="num">N°</th><th>Vêtement</th><th class="num">Taille</th><th class="num">Qté</th><th>Manche</th><th>Visuel propre</th><th>Planche</th></tr></thead>
+      <tbody>${lignes}</tbody>
+    </table></div>
+    ${autres ? `<div class="section-lbl lbl">Autres articles</div>${autres}` : ''}
+    <details class="grp-detail"><summary>Voir le détail pièce par pièce (${a.pieces.length})</summary>${lignesAvecPieces(
+      items.filter((_li, i) => pieceDe.has(i) || a.manchesRattachees.has(i)),
+      (li, piece) => itemRow(li, piece),
+    )}</details>`;
+}
+
 /** Lignes d'une commande : manches rattachées masquées, pièces numérotées. */
 function lignesAvecPieces(items: any[], rendu: (li: any, piece?: { num?: string; manches?: string; titre?: string }, i?: number) => string): string {
   const a = analyserPieces(items);
@@ -3838,6 +3925,12 @@ function orderCard(o: Order, srcQuote?: Quote): string {
         }
         /* Commande groupée par tailles : lignes regroupées par design. Sinon,
            chaque vêtement porte son numéro de pièce et ses manches. */
+        /* Grande commande textile (≥ SEUIL_VUE_COMPACTE pièces) : vue compacte,
+           comme les commandes de groupe. */
+        if (!getSizeGroupSummary(itemsCorr)) {
+          const aCorr = analyserPieces(itemsCorr);
+          if (aCorr.nbPieces >= SEUIL_VUE_COMPACTE) return vueCompactePieces(itemsCorr, aCorr);
+        }
         const rows = getSizeGroupSummary(itemsCorr)
           ? collapseSizeGroup(itemsCorr).map((li) => itemRow(li)).join('')
           : lignesAvecPieces(itemsCorr, (li, piece) => itemRow(li, piece));

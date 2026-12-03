@@ -77,3 +77,27 @@ describe('analyserPieces', () => {
     expect(resumePieces(analyserPieces([{ title: 'Patch', quantity: 50, properties: [] }]), 50)).toBe('50 art.');
   });
 });
+
+describe('designCommunPieces', () => {
+  const { designCommunPieces } = jest.requireActual('../src/admin/pieces-commande');
+  const piece = (nom: string) => ({
+    title: 'Textile - T-shirt Coton', quantity: 1,
+    properties: [
+      { name: 'Taille', value: 'Taille : L' },
+      { name: '_Aperçu', value: `https://x/apercu-${nom}.png` },
+      { name: '_Logo face', value: 'https://x/brevet.png' },
+      { name: '_Logo poitrine', value: `https://x/section-${nom}.png` },
+    ],
+  });
+  it('commun = même fichier sur toutes les pièces ; le reste est propre à chacune', () => {
+    const a = analyserPieces([piece('luca'), piece('diez')]);
+    const r = designCommunPieces(a.pieces);
+    expect(r.communs).toEqual([{ nom: 'Logo face', url: 'https://x/brevet.png' }]);
+    expect(r.propres.get(1)).toEqual([{ nom: 'Logo poitrine', url: 'https://x/section-diez.png' }]);
+  });
+  it('rien de commun si chaque logo a été renvoyé (URL différentes)', () => {
+    const p2 = piece('diez');
+    p2.properties[2].value = 'https://x/brevet-2.png';
+    expect(designCommunPieces(analyserPieces([piece('luca'), p2]).pieces).communs).toEqual([]);
+  });
+});
